@@ -1,0 +1,7 @@
+curl_cffi>=0.17,<1.0
+SQLAlchemy>=2.0,<3.0
+python-dotenv>=1.0
+# For PostgreSQL instead of SQLite:
+# psycopg[binary]>=3.2
+# For running tests:
+# pytest>=8

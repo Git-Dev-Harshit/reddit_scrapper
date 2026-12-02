@@ -1,0 +1,9 @@
+.env
+proxies.txt
+.venv/
+__pycache__/
+*.pyc
+data/
+logs/
+exports/
+.pytest_cache/

@@ -1,0 +1,11 @@
+enabled,topic,segment,keywords,query,subreddits,mode,sort,time_filter,max_posts,fetch_comments
+true,gpu_rental_ml,renter,rent gpu;gpu rental;rent a gpu;cloud gpu;gpu cloud;rent h100;rent a100;gpu provider,,LocalLLaMA;MachineLearning;deeplearning;LLMDevs;MLQuestions;learnmachinelearning;MLOps,auto,new,month,300,true
+true,big_gpu_capacity,renter,h100;h200;b200;8xh100;a100 80gb;gpu cluster,,LocalLLaMA;LLMDevs;MachineLearning;MLOps;HPC,auto,new,month,300,true
+true,finetune_compute,renter,fine-tune;fine tuning cost;training cost;where to train;compute for training;not enough vram,,LocalLLaMA;learnmachinelearning;MachineLearning;LLMDevs;unsloth,auto,new,week,300,true
+true,image_gen_compute,renter,rent gpu;cloud gpu;runpod;vast.ai;train lora;not enough vram,,StableDiffusion;comfyui;FluxAI,auto,new,month,250,true
+true,competitor_alternatives,renter,runpod alternative;vast.ai alternative;lambda labs alternative;cheaper than runpod;cheaper than aws gpu,,,search,new,month,300,true
+true,cloud_quota_pain,renter,gpu quota;gpu capacity;no gpu availability;quota increase gpu,,aws;googlecloud;AZURE;MachineLearning;LocalLLaMA,auto,new,month,200,true
+true,idle_gpu_owners,supplier,rent out my gpu;rent out gpus;idle gpu;monetize gpu;passive income gpu;earn money gpu,,homelab;gpumining;LocalLLaMA;nvidia;buildapc;homelabsales,auto,new,month,300,true
+true,datacenter_capacity,supplier,spare gpu capacity;idle servers;gpu colocation;gpu hosting;rent out servers;unused gpus,,datacenter;sysadmin;homelab;HPC;servers,auto,new,month,250,true
+true,mining_rig_repurpose,supplier,mining rig ai;repurpose mining rig;old mining rig;after mining;mining rig for ai,,gpumining;EtherMining;CryptoMining;homelab,auto,new,year,250,true
+true,global_rent_out,supplier,rent out my gpu;rent out my 4090;rent out my 3090;make money from my gpu,,,search,new,month,300,true
