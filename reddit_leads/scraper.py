@@ -6,12 +6,12 @@ import datetime as dt
 import logging
 from dataclasses import dataclass, field
 
-from .client import FetchFailed, NotFound, RedditClient
+from .client import RedditClient
 from .config import Settings
 from .db import Database, ScrapeRun, _aware, utcnow
+from .errors import FetchFailed, NotFound, SourceUnavailable
 from .leads import IntentScorer
 from .parser import parse_comment, parse_post
-from .proxies import NoProxyAvailable
 from .topics import Topic
 
 log = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ class TopicResult:
 @dataclass
 class RunStats:
     by_topic: dict[str, TopicResult] = field(default_factory=dict)
+    fatal: str | None = None  # set when the whole run was aborted
 
     def topic(self, name: str) -> TopicResult:
         return self.by_topic.setdefault(name, TopicResult())
@@ -43,18 +44,23 @@ class RunStats:
 
     @property
     def errors(self) -> int:
-        return sum(len(t.errors) for t in self.by_topic.values())
+        return sum(len(t.errors) for t in self.by_topic.values()) + (1 if self.fatal else 0)
 
 
-class Scraper:
-    def __init__(self, settings: Settings, db: Database, client: RedditClient, scorer: IntentScorer):
+class BaseScraper:
+    """Run bookkeeping (scrape_runs table) and scoring shared by every data source."""
+    source_name = "base"
+
+    def __init__(self, settings: Settings, db: Database, scorer: IntentScorer):
         self.settings = settings
         self.db = db
-        self.client = client
         self.scorer = scorer
-        workers = settings.max_concurrency or max(1, len(client.pool.active))
-        self._topic_sem = asyncio.Semaphore(workers)
-        self._comment_sem = asyncio.Semaphore(workers)
+
+    def request_count(self) -> int:
+        raise NotImplementedError
+
+    async def _run(self, topics: list[Topic], full: bool, with_comments: bool, stats: RunStats) -> None:
+        raise NotImplementedError
 
     async def run(self, topics: list[Topic], *, full: bool = False, with_comments: bool = True) -> RunStats:
         stats = RunStats()
@@ -63,13 +69,14 @@ class Scraper:
             s.add(run)
             s.flush()
             run_id = run.id
-        log.info("Run #%d: %d topic(s), full=%s, comments=%s", run_id, len(topics), full, with_comments)
+        log.info("Run #%d [%s]: %d topic(s), full=%s, comments=%s", run_id, self.source_name, len(topics),
+                 full, with_comments)
         status, message = "ok", None
         try:
-            jobs = [self._job(t, scope, full, with_comments, stats) for t in topics for scope in t.scopes()]
-            await asyncio.gather(*jobs)
-        except NoProxyAvailable as exc:
+            await self._run(topics, full, with_comments, stats)
+        except SourceUnavailable as exc:
             status, message = "failed", str(exc)
+            stats.fatal = str(exc)
             log.error("Aborting run: %s", exc)
         except asyncio.CancelledError:
             status, message = "interrupted", "cancelled"
@@ -79,7 +86,7 @@ class Scraper:
                 run = s.get(ScrapeRun, run_id)
                 run.finished_at = utcnow()
                 run.status = status if not (status == "ok" and stats.errors) else "partial"
-                run.requests = self.client.stats.requests
+                run.requests = self.request_count()
                 run.items_seen = stats.items_seen
                 run.items_new = stats.items_new
                 run.errors = stats.errors
@@ -87,12 +94,39 @@ class Scraper:
                 run.message = message or ("; ".join(errs)[:4000] if errs else None)
         return stats
 
+    def _score(self, row: dict, topic: Topic, *, is_comment: bool = False) -> None:
+        # Comments are scored on their own text only; the post title is context, not intent.
+        title = None if is_comment else row.get("title")
+        score, signals, segment = self.scorer.score(title, row.get("body"), topic.segment)
+        row["intent_score"] = score
+        row["intent_signals"] = signals or None
+        row["segment"] = segment
+
+
+class RedditScraper(BaseScraper):
+    """Scrapes Reddit's own public .json endpoints through the proxy pool (SCRAPER_SOURCE=reddit)."""
+    source_name = "reddit"
+
+    def __init__(self, settings: Settings, db: Database, client: RedditClient, scorer: IntentScorer):
+        super().__init__(settings, db, scorer)
+        self.client = client
+        workers = settings.max_concurrency or max(1, len(client.pool.active))
+        self._topic_sem = asyncio.Semaphore(workers)
+        self._comment_sem = asyncio.Semaphore(workers)
+
+    def request_count(self) -> int:
+        return self.client.stats.requests
+
+    async def _run(self, topics: list[Topic], full: bool, with_comments: bool, stats: RunStats) -> None:
+        jobs = [self._job(t, scope, full, with_comments, stats) for t in topics for scope in t.scopes()]
+        await asyncio.gather(*jobs)
+
     async def _job(self, topic: Topic, scope: str | None, full: bool, with_comments: bool,
                    stats: RunStats) -> None:
         async with self._topic_sem:
             try:
                 await self._scrape_scope(topic, scope, full, with_comments, stats.topic(topic.name))
-            except NoProxyAvailable:
+            except SourceUnavailable:
                 raise
             except Exception as exc:  # keep other topics running
                 log.exception("Topic %s scope %s failed", topic.name, scope or "all")
@@ -222,10 +256,5 @@ class Scraper:
             result.new += new
             self.db.mark_comments_fetched(post_fullname, len(comments))
 
-    def _score(self, row: dict, topic: Topic, *, is_comment: bool = False) -> None:
-        # Comments are scored on their own text only; the post title is context, not intent.
-        title = None if is_comment else row.get("title")
-        score, signals, segment = self.scorer.score(title, row.get("body"), topic.segment)
-        row["intent_score"] = score
-        row["intent_signals"] = signals or None
-        row["segment"] = segment
+
+Scraper = RedditScraper  # backwards-compatible name

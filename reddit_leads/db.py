@@ -121,6 +121,8 @@ class ScrapeRun(Base):
 
 Index("ix_items_author_score", Item.author, Item.intent_score)
 
+ACTIVE_POST_AGE = dt.timedelta(days=3)
+
 ITEM_MUTABLE = ("title", "body", "score", "num_comments", "upvote_ratio", "over_18", "flair", "media",
                 "is_removed", "intent_score", "intent_signals", "segment", "last_scraped_at")
 
@@ -187,18 +189,26 @@ class Database:
                 item.comments_fetched_count = count
 
     def posts_needing_comments(self, post_ids: Iterable[str], refresh_hours: float) -> list[Item]:
-        cutoff = utcnow() - dt.timedelta(hours=refresh_hours)
+        """Posts whose comment threads should be (re)fetched.
+
+        Archive sources report num_comments as 0/1 until a post is ~36h old, so posts younger
+        than ACTIVE_POST_AGE are treated as "may have new comments" regardless of the count.
+        """
+        now = utcnow()
+        cutoff = now - dt.timedelta(hours=refresh_hours)
+        active_since = now - ACTIVE_POST_AGE
         ids = list(post_ids)
         out: list[Item] = []
         with self.Session() as s:
             for chunk in _chunks(ids, 500):
                 for item in s.scalars(select(Item).where(Item.id.in_(chunk))):
-                    if not item.num_comments:
-                        continue
+                    active = _aware(item.created_utc) >= active_since
+                    has_more = (item.num_comments or 0) > (item.comments_fetched_count or 0)
                     fetched_at = _aware(item.comments_fetched_at)
                     if fetched_at is None:
-                        out.append(item)
-                    elif (item.num_comments or 0) > (item.comments_fetched_count or 0) and fetched_at < cutoff:
+                        if active or item.num_comments:
+                            out.append(item)
+                    elif fetched_at < cutoff and (active or has_more):
                         out.append(item)
         return out
 
