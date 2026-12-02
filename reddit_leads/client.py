@@ -18,18 +18,12 @@ from typing import Any
 from curl_cffi.requests import AsyncSession, RequestsError
 
 from .config import Settings
+from .errors import FetchFailed, NotFound
 from .proxies import Proxy, ProxyPool
 
 log = logging.getLogger(__name__)
 
-
-class NotFound(Exception):
-    """Subreddit / user / post does not exist, is banned, private or quarantined."""
-
-
-class FetchFailed(Exception):
-    """All retries exhausted."""
-
+__all__ = ["RedditClient", "FetchFailed", "NotFound"]
 
 @dataclass
 class ClientStats:

@@ -45,8 +45,10 @@ _kw_cache: dict[str, re.Pattern] = {}
 def _kw_regex(keyword: str) -> re.Pattern:
     pat = _kw_cache.get(keyword)
     if pat is None:
-        words = [re.escape(w) for w in keyword.lower().split()]
-        pat = re.compile(r"(?<!\w)" + r"[\s\-_]*".join(words) + r"(?!\w)")
+        words = [re.escape(w) for w in re.split(r"[\s\-_]+", keyword.lower()) if w]
+        # words may be joined by space/hyphen/underscore or nothing ("fine tune" ~ "fine-tune" ~ "finetune");
+        # an optional trailing "s"/"es" lets "gpu" match "gpus".
+        pat = re.compile(r"(?<!\w)" + r"[\s\-_]*".join(words) + r"(?:e?s)?(?!\w)")
         _kw_cache[keyword] = pat
     return pat
 

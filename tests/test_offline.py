@@ -285,3 +285,159 @@ def test_auto_mode_falls_back_to_listing_when_search_blocked(settings):
     r = stats.by_topic["gpu_rental"]
     # listing mode applies the local keyword filter: the AutoModerator thread has no keyword match
     assert r.saved == 2 and not r.errors
+
+
+# ================================================================ Arctic Shift source
+
+from reddit_leads.arctic import ArcticClient, ArcticScraper
+from reddit_leads.errors import SourceUnavailable
+
+
+@pytest.fixture
+def arctic_settings(settings):
+    return dataclasses.replace(settings, source="arctic", arctic_min_interval=0.0, arctic_max_waits=2,
+                               max_retries=2)
+
+
+@pytest.fixture
+def no_arctic_delay(monkeypatch):
+    monkeypatch.setattr(ArcticClient, "_delay_next", lambda self, s: None)
+
+
+def _arctic_client(settings, responses):
+    client = ArcticClient(settings)
+    client._session = FakeSession(responses)
+    return client
+
+
+def test_arctic_client_waits_on_slow_down_then_succeeds(arctic_settings, no_arctic_delay):
+    client = _arctic_client(arctic_settings, [
+        FakeResp(422, {"data": None, "error": "Timeout. Maybe slow down a bit"}, headers={"x-ratelimit-reset": "3"}),
+        FakeResp(200, {"data": [{"id": "x"}]}),
+    ])
+    assert run(client.get("/api/posts/search", {})) == [{"id": "x"}]
+    assert client.stats.slowdowns == 1
+
+
+def test_arctic_client_gives_up_then_declares_source_unavailable(arctic_settings, no_arctic_delay):
+    slow = FakeResp(422, {"data": None, "error": "Timeout. Maybe slow down a bit"})
+    client = _arctic_client(arctic_settings, [slow] * 20)
+    for _ in range(2):
+        with pytest.raises(FetchFailed):
+            run(client.get("/api/posts/search", {}))
+    with pytest.raises(SourceUnavailable):
+        run(client.get("/api/posts/search", {}))
+
+
+def test_arctic_pagination_uses_before_and_dedupes(arctic_settings):
+    client = ArcticClient(arctic_settings)
+    now = int(time.time())
+    page1 = [{"id": f"p{i}", "created_utc": now - i} for i in range(100)]
+    page2 = [{"id": "p99", "created_utc": now - 99}] + [{"id": f"q{i}", "created_utc": now - 200 - i} for i in range(5)]
+    calls = []
+
+    async def fake_get(path, params):
+        calls.append(dict(params))
+        return page1 if len(calls) == 1 else page2
+    client.get = fake_get
+
+    async def go():
+        pages = []
+        async for p in client.iter_subreddit_posts("x", since=__import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc), max_items=1000):
+            pages.append(p)
+        return pages
+    pages = run(go())
+    assert [len(p) for p in pages] == [100, 5]          # p99 repeat dropped
+    assert calls[1]["before"] == now - 99 + 1
+
+
+class FakeArctic(ArcticClient):
+    def __init__(self, settings, posts_by_sub, comments_by_post):
+        super().__init__(settings)
+        self.posts_by_sub = posts_by_sub
+        self.comments_by_post = comments_by_post
+        self.sub_calls = []
+        self.comment_calls = []
+
+    async def iter_subreddit_posts(self, subreddit, since, max_items):
+        self.sub_calls.append(subreddit)
+        rows = [p for p in self.posts_by_sub.get(subreddit, []) if p["created_utc"] >= since.timestamp()]
+        if rows:
+            yield rows[:max_items]
+
+    async def post_comments(self, post_id, limit):
+        self.comment_calls.append(post_id)
+        return self.comments_by_post.get(post_id, [])
+
+
+def _arctic_fixture():
+    now = time.time()
+    posts = {
+        "LocalLLaMA": [
+            _post("b1", "buyer1", "Where can I rent H100s by the hour?", "Need 8x H100 for fine-tuning", now - 3600)["data"],
+            _post("b2", "owner1", "Want to rent out my 4090s", "They sit idle, can I make money?", now - 7200)["data"],
+            _post("b3", "someone", "New model released", "benchmarks inside", now - 8000)["data"],
+        ],
+        "homelab": [
+            _post("h1", "owner2", "Idle GPU servers in my rack", "How do I rent out servers?", now - 5000, sub="homelab")["data"],
+        ],
+    }
+    comments = {"b1": [_comment("c1", "buyer2", "We also need a cheap cloud GPU for inference", "b1", now)["data"]]}
+    return posts, comments
+
+
+def _arctic_topics():
+    renter = Topic("renters", "renter", ("rent", "h100"), "", ("LocalLLaMA",), "auto", "new", "month", 100, True)
+    supplier = Topic("suppliers", "supplier", ("rent out", "idle gpu"), "", ("LocalLLaMA", "homelab"), "auto",
+                     "new", "month", 100, True)
+    return [renter, supplier]
+
+
+def test_arctic_scraper_crawls_each_subreddit_once_and_builds_leads(arctic_settings):
+    db = Database(arctic_settings.database_url)
+    db.create_all()
+    scorer = IntentScorer.from_csv(PROJECT_ROOT / "intent_signals.csv")
+    posts, comments = _arctic_fixture()
+
+    async def go():
+        client = FakeArctic(arctic_settings, posts, comments)
+        stats = await ArcticScraper(arctic_settings, db, client, scorer).run(_arctic_topics())
+        return client, stats
+    client, stats = run(go())
+
+    assert sorted(client.sub_calls) == ["LocalLLaMA", "homelab"]       # shared subreddit crawled once
+    assert stats.errors == 0
+    assert stats.by_topic["renters"].saved == 2                         # b1 ("rent", "h100") + b2 ("rent")
+    assert stats.by_topic["suppliers"].saved == 2                       # b2 + h1
+    with db.session() as s:
+        assert s.get(Item, "t3_b3") is None                             # matched no topic -> not stored
+        assert s.get(Item, "t1_c1") is not None
+        assert s.query(ScrapeRun).one().status == "ok"
+
+    refresh_leads(db, min_score=arctic_settings.lead_min_score, excluded=arctic_settings.excluded_authors)
+    with db.session() as s:
+        leads = {l.username: l for l in s.query(Lead)}
+    assert leads["buyer1"].segment == "renter"
+    assert leads["owner2"].segment == "supplier"
+    assert "buyer2" in leads
+
+    # incremental second run: watermark respected, comments not refetched (fetched < refresh window)
+    async def again():
+        client = FakeArctic(arctic_settings, posts, comments)
+        stats = await ArcticScraper(arctic_settings, db, client, scorer).run(_arctic_topics())
+        return client, stats
+    client2, stats2 = run(again())
+    assert stats2.items_new == 0 and client2.comment_calls == []
+
+
+def test_arctic_skips_topics_without_subreddits(arctic_settings):
+    db = Database(arctic_settings.database_url)
+    db.create_all()
+    scorer = IntentScorer.from_csv(PROJECT_ROOT / "intent_signals.csv")
+    t = Topic("global", "renter", ("gpu",), "gpu", (), "search", "new", "week", 10, True)
+
+    async def go():
+        return await ArcticScraper(arctic_settings, db, FakeArctic(arctic_settings, {}, {}), scorer).run([t])
+    stats = run(go())
+    assert stats.errors == 1 and "no subreddits" in stats.by_topic["global"].errors[0]
