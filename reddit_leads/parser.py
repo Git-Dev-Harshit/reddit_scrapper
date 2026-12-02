@@ -37,8 +37,15 @@ def _media(data: dict) -> list[str]:
     return urls
 
 
+def _ensure_fullname(data: dict, prefix: str) -> bool:
+    """Archive records may carry only `id`; rebuild the Reddit fullname (t3_/t1_ + id)."""
+    if data and not data.get("name") and data.get("id"):
+        data["name"] = f"{prefix}{data['id']}"
+    return bool(data and data.get("name"))
+
+
 def parse_post(data: dict) -> dict | None:
-    if not data or not data.get("name"):
+    if not _ensure_fullname(data, "t3_"):
         return None
     now = dt.datetime.now(dt.timezone.utc)
     link = data.get("url_overridden_by_dest") or data.get("url")
@@ -69,7 +76,7 @@ def parse_post(data: dict) -> dict | None:
 
 
 def parse_comment(data: dict, *, post_title: str | None = None) -> dict | None:
-    if not data or not data.get("name"):
+    if not _ensure_fullname(data, "t1_"):
         return None
     now = dt.datetime.now(dt.timezone.utc)
     body = data.get("body") or ""

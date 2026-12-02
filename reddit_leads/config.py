@@ -54,6 +54,12 @@ def _sync_db_url(url: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     database_url: str
+    source: str  # "arctic" (Arctic Shift archive API) or "reddit" (Reddit's own .json endpoints)
+    arctic_base_url: str
+    arctic_user_agent: str
+    arctic_min_interval: float
+    arctic_max_scan_per_sub: int
+    arctic_max_waits: int
     base_url: str
     topics_file: Path
     signals_file: Path
@@ -84,8 +90,19 @@ class Settings:
             "B0tRank,RepostSleuthBot,SaveVideo,haikusbot,LocalLLaMA-ModTeam",
         )
         impersonate = _env("IMPERSONATE", "chrome")
+        source = _env("SOURCE", "arctic").lower()
+        if source not in {"arctic", "reddit"}:
+            raise ValueError("SCRAPER_SOURCE must be 'arctic' or 'reddit'")
         return cls(
             database_url=_sync_db_url(_env("DATABASE_URL", default_db)),
+            source=source,
+            # Arctic Shift: free public Reddit archive (https://github.com/ArthurHeitmann/arctic_shift).
+            # No key, no proxies. Its rate limit is strict and load-based, so requests are sequential.
+            arctic_base_url=_env("ARCTIC_BASE_URL", "https://arctic-shift.photon-reddit.com").rstrip("/"),
+            arctic_user_agent=_env("ARCTIC_USER_AGENT", "reddit-leads/1.0"),
+            arctic_min_interval=float(_env("ARCTIC_MIN_INTERVAL", "4.0")),
+            arctic_max_scan_per_sub=int(_env("ARCTIC_MAX_SCAN_PER_SUB", "2000")),
+            arctic_max_waits=int(_env("ARCTIC_MAX_WAITS", "8")),
             # www.reddit.com answers .json with 403 for anonymous clients;
             # old.reddit.com still serves the same JSON payloads.
             base_url=_env("REDDIT_BASE_URL", "https://old.reddit.com").rstrip("/"),

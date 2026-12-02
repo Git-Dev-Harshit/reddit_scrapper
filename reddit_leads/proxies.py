@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from .errors import SourceUnavailable
+
 log = logging.getLogger(__name__)
 
 # Cooldown policy (seconds)
@@ -22,7 +24,7 @@ MAX_COOLDOWN = 30 * 60.0
 RATELIMIT_SAFETY_MARGIN = 3  # stop using a lane when this few requests remain in the window
 
 
-class NoProxyAvailable(RuntimeError):
+class NoProxyAvailable(SourceUnavailable):
     pass
 
 

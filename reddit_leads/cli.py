@@ -14,12 +14,13 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
+from .arctic import ArcticClient, ArcticScraper
 from .client import FetchFailed, NotFound, RedditClient
 from .config import PROJECT_ROOT, Settings
 from .db import Database, Item, Lead, ScrapeRun, utcnow
 from .leads import IntentScorer, export_leads, refresh_leads
 from .proxies import ProxyPool
-from .scraper import Scraper
+from .scraper import RedditScraper
 from .topics import load_topics
 
 log = logging.getLogger("reddit_leads")
@@ -64,11 +65,18 @@ def cmd_init(settings: Settings, args) -> int:
     db.create_all()
     topics = load_topics(settings.topics_file)
     scorer = IntentScorer.from_csv(settings.signals_file)
-    pool = make_pool(settings)
     print(f"Database ready: {settings.database_url}")
+    print(f"Data source: {settings.source}")
     print(f"Topics: {len(topics)} enabled ({', '.join(t.name for t in topics)})")
     print(f"Intent signals: {len(scorer.signals)}")
-    print(f"Proxy lanes: {len(pool)}")
+    if settings.source == "arctic":
+        subs = {s.lower() for t in topics for s in t.subreddits}
+        print(f"Subreddits to crawl: {len(subs)}")
+        missing = [t.name for t in topics if not t.subreddits]
+        if missing:
+            print(f"WARNING: topics without subreddits are skipped by the arctic source: {missing}")
+    else:
+        print(f"Proxy lanes: {len(make_pool(settings))}")
     return 0
 
 
@@ -78,17 +86,25 @@ async def _scrape_once(settings: Settings, db: Database, args) -> int:
         log.error("No enabled topics matched %s", args.topic or "(all)")
         return 2
     scorer = IntentScorer.from_csv(settings.signals_file)
-    pool = make_pool(settings)
-    async with RedditClient(settings, pool) as client:
-        scraper = Scraper(settings, db, client, scorer)
+    pool = None
+    if settings.source == "arctic":
+        client = ArcticClient(settings)
+        scraper = ArcticScraper(settings, db, client, scorer)
+    else:
+        pool = make_pool(settings)
+        client = RedditClient(settings, pool)
+        scraper = RedditScraper(settings, db, client, scorer)
+    try:
         stats = await scraper.run(topics, full=args.full, with_comments=not args.no_comments)
-        for name, r in stats.by_topic.items():
-            log.info("  %-28s scanned=%-5d kept=%-5d comments=%-5d new=%-5d errors=%d",
-                     name, r.scanned, r.saved, r.comments, r.new, len(r.errors))
-        log.info("HTTP: %s", json.dumps(client.stats.__dict__))
-        for p in pool.stats():
-            log.info("  proxy %-22s req=%-4d ok=%-4d fail=%-3d %s", p["proxy"], p["requests"], p["ok"],
-                     p["failed"], p["failure_kinds"] or "")
+    finally:
+        await client.close()
+    for name, r in stats.by_topic.items():
+        log.info("  %-28s scanned=%-5d kept=%-5d comments=%-5d new=%-5d errors=%d",
+                 name, r.scanned, r.saved, r.comments, r.new, len(r.errors))
+    log.info("HTTP [%s]: %s", settings.source, json.dumps(client.stats.__dict__))
+    for p in pool.stats() if pool else []:
+        log.info("  proxy %-22s req=%-4d ok=%-4d fail=%-3d %s", p["proxy"], p["requests"], p["ok"],
+                 p["failed"], p["failure_kinds"] or "")
     n = refresh_leads(db, min_score=settings.lead_min_score, excluded=settings.excluded_authors)
     log.info("Done: %d items saved/updated, %d new, %d errors, %d leads", stats.items_seen,
              stats.items_new, stats.errors, n)
@@ -129,6 +145,10 @@ def cmd_scrape(settings: Settings, args) -> int:
 
 
 async def _enrich(settings: Settings, db: Database, *, limit: int, min_score: float) -> int:
+    if settings.source == "arctic":
+        log.warning("Profile enrichment (karma, account age) needs Reddit's own endpoints; "
+                    "it is not available with SCRAPER_SOURCE=arctic. Skipping.")
+        return 0
     stale = utcnow() - dt.timedelta(days=7)
     with db.session() as s:
         names = list(s.scalars(
