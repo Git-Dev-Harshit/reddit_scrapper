@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+proxies.txt
+data
+logs
+exports
+tests
+__pycache__
+*.pyc
+.pytest_cache
+Dockerfile
+docker-compose.yml

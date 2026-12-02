@@ -1,0 +1,18 @@
+services:
+  scraper:
+    build: .
+    image: reddit-leads:latest
+    container_name: reddit-leads-scraper
+    restart: unless-stopped
+    command: ["scrape", "--loop", "--interval", "3600"]
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/app/data          # SQLite DB: data/reddit_leads.db
+      - ./logs:/app/logs
+      - ./exports:/app/exports
+      # Edit these on the host without rebuilding the image.
+      - ./topics.csv:/app/topics.csv:ro
+      - ./intent_signals.csv:/app/intent_signals.csv:ro
+    stop_grace_period: 30s
