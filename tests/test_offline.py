@@ -431,6 +431,46 @@ def test_arctic_scraper_crawls_each_subreddit_once_and_builds_leads(arctic_setti
     assert stats2.items_new == 0 and client2.comment_calls == []
 
 
+def test_arctic_rechecks_comments_of_young_posts_from_earlier_runs(arctic_settings):
+    """Regression: a matched post's thread used to be fetched only in the run that scanned the post (minutes
+    after it was posted, when the archive has few comments) and never again, because later incremental
+    runs no longer scan it. Young posts must be re-checked from the database once the refresh window passes."""
+    import datetime as dt
+    from reddit_leads.db import ItemTopic
+    db = Database(arctic_settings.database_url)
+    db.create_all()
+    scorer = IntentScorer.from_csv(PROJECT_ROOT / "intent_signals.csv")
+    posts, _ = _arctic_fixture()
+
+    async def crawl(posts_by_sub, comments_by_post):
+        client = FakeArctic(arctic_settings, posts_by_sub, comments_by_post)
+        await ArcticScraper(arctic_settings, db, client, scorer).run(_arctic_topics())
+        return client
+    first = run(crawl(posts, {}))                                        # the archive has no comments yet
+    assert "b1" in first.comment_calls
+    with db.session() as s:
+        assert s.get(Item, "t3_b1").comments_fetched_count == 0
+
+    # 13 hours later: the comments have reached the archive, and the incremental crawl no longer
+    # scans b1 (no posts in the window). b2 is made 4 days old: past ACTIVE_POST_AGE, so it is left alone.
+    with db.Session.begin() as s:
+        for item in s.query(Item).filter(Item.kind == "post"):
+            item.comments_fetched_at = item.comments_fetched_at - dt.timedelta(hours=13)
+        b2 = s.get(Item, "t3_b2")
+        b2.created_utc = b2.created_utc - dt.timedelta(days=4)
+    now = time.time()
+    later = {"b1": [_comment("c9", "buyer9", "Same here, we need H100s for training next month", "b1", now)["data"]]}
+    second = run(crawl({}, later))
+    assert "b1" in second.comment_calls and "b2" not in second.comment_calls
+    with db.session() as s:
+        assert s.get(Item, "t1_c9") is not None
+        assert s.get(Item, "t3_b1").comments_fetched_count == 1
+        assert {t.topic for t in s.query(ItemTopic).filter(ItemTopic.item_id == "t1_c9")} == {"renters"}
+
+    third = run(crawl({}, later))                                       # inside the 12 h window again: no refetch
+    assert third.comment_calls == []
+
+
 def test_arctic_skips_topics_without_subreddits(arctic_settings):
     db = Database(arctic_settings.database_url)
     db.create_all()

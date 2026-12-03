@@ -1,0 +1,41 @@
+pattern,weight,segment,kind
+# --- generic I am looking for something signals ----------------------------------------------
+"looking for",1.0,any,phrase
+"any recommendations",1.0,any,phrase
+"recommend a",0.75,any,phrase
+"suggestions",0.5,any,phrase
+"what do you use",1.0,any,phrase
+"which provider",1.5,any,phrase
+"does anyone know",0.75,any,phrase
+"\?\s*$|\?\n",0.5,any,regex
+"\bbudget\b",0.5,any,regex
+# --- renter (needs compute) ----------------------------------------------------------------------
+"where (can|do|should) (i|we) rent",3.0,renter,regex
+"\brent(ing)? (a |an |some )?(gpus?|h100s?|a100s?|h200s?|b200s?|4090s?|3090s?|l40s?|compute)\b",3.0,renter,regex
+"(cheap|cheapest|affordable|low[- ]cost|budget)\s+(cloud\s+)?(gpus?|compute|h100s?|a100s?|gpu cloud)",2.5,renter,regex
+"(alternative|alternatives) to (runpod|vast(\.ai)?|lambda|paperspace|aws|gcp|azure|coreweave|modal)",3.0,renter,regex
+"cheaper than (runpod|vast|lambda|aws|gcp|azure|colab)",2.5,renter,regex
+"\b(runpod|vast\.ai|lambda labs|paperspace|coreweave|tensordock|jarvislabs|colab pro)\b",1.0,renter,regex
+"(by the hour|per hour|hourly|per[- ]second billing|pay as you go)",1.5,renter,regex
+"(\d+\s?x\s?)(h100|a100|h200|b200|4090)s?",1.5,renter,regex
+"(gpu|compute) (for|to) (train|training|fine[- ]?tun|inference|serve|host)",2.0,renter,regex
+"(fine[- ]?tun\w*|train\w*|pretrain\w*).{0,40}\b(gpus?|compute|vram|h100|a100)\b",1.5,renter,regex
+"(quota|out of capacity|no (gpu )?availability|sold out|waitlist|can'?t get (an? )?(gpu|h100|a100))",1.5,renter,regex
+"not enough vram",1.5,renter,phrase
+"(need|needs|needed) (a |more |some )?(gpus?|compute|vram|h100|a100)",2.0,renter,regex
+"(pay|paying) (with|in) (crypto|usdt|usdc|bitcoin)",1.0,renter,regex
+# --- supplier (has idle GPUs) --------------------------------------------------------------------
+"rent(ing)? out (my|our|the)? ?(gpus?|rig|rigs|server|servers|4090s?|3090s?|h100s?|a100s?|cards?)",3.5,supplier,regex
+"\bidle (gpus?|servers?|capacity|hardware|cards?|rigs?)\b",3.0,supplier,regex
+"(monetize|make money|earn|passive income|profit).{0,30}\b(gpus?|rigs?|servers?|4090|3090)\b",3.0,supplier,regex
+"spare (gpus?|compute|capacity|servers?)",2.5,supplier,regex
+"(unused|sitting idle|collecting dust).{0,30}\b(gpus?|rigs?|servers?|cards?)\b",2.5,supplier,regex
+"(mining rig|old rigs?|after mining|post[- ]merge|ex[- ]mining)",1.5,supplier,regex
+"\b(colocation|colo|data ?cent(er|re)s?)\b",1.0,supplier,regex
+"\b(salad|vast\.ai host|io\.net|akash|clore|nicehash)\b",1.5,supplier,regex
+"is (it|renting) (worth|profitable)",1.0,supplier,regex
+# --- negative signals (self-promotion / not a buyer) -----------------------------------------------
+"(i|we) (built|made|launched|created) (a|an|my|our)",-1.5,any,regex
+"(check out (my|our)|use (my|our) (code|link)|referral)",-2.0,any,regex
+"(\[fs\]|for sale|selling my|wts\b)",-1.0,any,regex
+"\b(we are hiring|\[hiring\])\b",-1.0,any,regex
