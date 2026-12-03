@@ -28,7 +28,7 @@ from typing import Any, AsyncIterator
 from curl_cffi.requests import AsyncSession, RequestsError
 
 from .config import Settings
-from .db import Database, _aware, utcnow
+from .db import ACTIVE_POST_AGE, Database, _aware, utcnow
 from .errors import FetchFailed, SourceUnavailable
 from .leads import IntentScorer
 from .parser import parse_comment, parse_post
@@ -287,10 +287,19 @@ class ArcticScraper(BaseScraper):
 
         if not with_comments:
             return
+        # Also re-check matched posts from earlier runs that are still young. Without this, a post's thread
+        # is only considered in the run that scanned it, i.e. once, minutes after it was posted, before the
+        # archive holds most of its comments; the refresh rule in posts_needing_comments() never fired.
+        by_name = {t.name: t for t in topics if t.fetch_comments}
+        stored = self.db.recent_topic_posts(sub, by_name, now - ACTIVE_POST_AGE)
+        for pid, names in stored.items():
+            if pid not in post_topics:
+                post_topics[pid] = [by_name[n] for n in names]
         wanted = [pid for pid, ts in post_topics.items() if any(t.fetch_comments for t in ts)]
         todo = self.db.posts_needing_comments(wanted, self.settings.comment_refresh_hours)
         if todo:
-            log.info("r/%s: fetching comments for %d post(s)", sub, len(todo))
+            again = sum(1 for p in todo if p.comments_fetched_at is not None)
+            log.info("r/%s: fetching comments for %d post(s) (%d re-check(s) of earlier posts)", sub, len(todo), again)
         for post in todo:
             await self._comments(post.id, post_titles.get(post.id) or post.title, post_topics[post.id], stats)
 

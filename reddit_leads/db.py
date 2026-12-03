@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text,
-                        create_engine, event, select)
+                        create_engine, event, func, select)
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -187,6 +187,30 @@ class Database:
             if item:
                 item.comments_fetched_at = utcnow()
                 item.comments_fetched_count = count
+
+    def recent_topic_posts(self, subreddit: str, topics: Iterable[str], since: dt.datetime) -> dict[str, list[str]]:
+        """Stored posts of one subreddit (case-insensitive) created at or after `since` that matched any of
+        `topics`, as {post_id: [topic, ...]}.
+
+        Incremental crawls only re-read the last few hours of posts, so a post's comment thread would
+        otherwise be fetched once, minutes after it was posted, while the archive has few or none of its
+        comments yet. The crawler adds these posts to its comment candidates so the refresh rule in
+        posts_needing_comments() can actually fire."""
+        names = list(topics)
+        if not names:
+            return {}
+        out: dict[str, list[str]] = {}
+        with self.Session() as s:
+            rows = s.execute(
+                select(Item.id, ItemTopic.topic)
+                .join(ItemTopic, ItemTopic.item_id == Item.id)
+                .where(Item.kind == "post", func.lower(Item.subreddit) == subreddit.lower(),
+                       Item.created_utc >= since, ItemTopic.topic.in_(names))
+                .order_by(Item.id, ItemTopic.topic)
+            )
+            for item_id, topic in rows:
+                out.setdefault(item_id, []).append(topic)
+        return out
 
     def posts_needing_comments(self, post_ids: Iterable[str], refresh_hours: float) -> list[Item]:
         """Posts whose comment threads should be (re)fetched.

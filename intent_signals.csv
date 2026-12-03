@@ -39,3 +39,9 @@ pattern,weight,segment,kind
 "(check out (my|our)|use (my|our) (code|link)|referral)",-2.0,any,regex
 "(\[fs\]|for sale|selling my|wts\b)",-1.0,any,regex
 "\b(we are hiring|\[hiring\])\b",-1.0,any,regex
+# --- supplier already hosting on another marketplace (added 3 Dec 2026) ------------------------
+"(host|hosts|hosting|hosted) (on|with|for) (vast(\.ai)?|runpod|tensordock|clore(\.ai)?|salad|io\.net)",3.5,supplier,regex
+"\bmy (vast|vast\.ai|runpod|tensordock|clore) (machines?|rigs?|hosts?|listings?|earnings|servers?)\b",3.5,supplier,regex
+"\b(vast(\.ai)?|runpod|tensordock|clore).{0,60}\b(earnings?|payouts?|income|per (day|month)|utili[sz]ation|not (getting )?rented|no rentals|unrented|reliability)\b",3.0,supplier,regex
+"(not getting rented|no rentals|sits? (idle|unrented)|low (demand|utili[sz]ation)).{0,60}\b(gpus?|rigs?|machines?|servers?|4090|3090|5090|a100|h100)\b",3.0,supplier,regex
+"(i|we) (host|rent out|list) (\d+\s?x?\s?)?(gpus?|4090s?|3090s?|5090s?|a100s?|h100s?|l40s?|machines?|servers?)",3.0,supplier,regex
